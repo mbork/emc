@@ -543,5 +543,55 @@ and NOW is the current Unix time."
   (emc--insert-stats)
   (emc--show-stats-mode))
 
+;;* Persistence
+(defcustom emc-directory
+  (locate-user-emacs-file "emc/")
+  "The directory to save EMC data to."
+  :type 'directory
+  :group 'emc)
+
+(defcustom emc-current-data-file "emc-current.el"
+  "The name of the file with the current data.
+This is useful for debugging and recovering from Emacs crashes."
+  :type 'string
+  :group 'emc)
+
+(defcustom emc-historical-data-file "emc-history-%s.el"
+  "The template of the name of the file with historical data.
+This is useful for statistics."
+  :type 'string
+  :group 'emc)
+
+(defun emc--serialize-stretch (stretch)
+  "Serialize STRETCH to a string the loader can read back."
+  (format "[%s %s %s %s]"
+          (emc--stretch-type stretch)
+          (emc--stretch-category stretch)
+          (let ((start (emc--stretch-start stretch)))
+            (if start
+                (format ",(iso-to-unix \"%s\")" (unix-to-iso start))
+              "nil"))
+          (let ((end (emc--stretch-end stretch)))
+            (if end
+                (format ",(iso-to-unix \"%s\")" (unix-to-iso end))
+              "nil"))))
+
+(defun emc-save-current-data ()
+  "Save the current state of EMC to `emc-current-data-file'.
+Erase its previous contents (keeping a single backup)."
+  (make-directory (expand-file-name emc-directory) t)
+  (let ((file-name (expand-file-name emc-current-data-file emc-directory)))
+    (with-temp-file file-name
+      (insert ";; Current clock data for `Every Minute Counts'.  -*- lexical-binding: t; -*-\n")
+      (insert ";; Do not edit manually.\n\n")
+      (insert (format "(emc-mode %s)\n" (if emc-mode 1 0)))
+      (insert (format "(setq emc-stretches\n      `(%s))\n"
+                      (mapconcat #'emc--serialize-stretch
+                                 emc-stretches
+                                 "\n        ")))
+      (setq buffer-file-name file-name)
+      (set-buffer-modified-p nil)
+      (backup-buffer))))
+
 (provide 'emc)
 ;;; emc.el ends here
