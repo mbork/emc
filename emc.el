@@ -30,6 +30,7 @@
 ;;* Setup
 (require 'cl-lib)
 (require 'org-clock)
+(require 'parse-time)                   ; for `parse-iso8601-time-string'
 
 ;;* Customization
 (defgroup emc nil
@@ -297,6 +298,168 @@ When the user is idle longer, a notification is displayed periodically."
      "Get back to work!"
      (format "You have had no active clock for %d minutes!"
              (/ emc-idle-time 60)))))
+
+;;* Statistics
+(defun emc--get-categories ()
+  "Return the list of categories' names."
+  (mapcar #'car emc-categories))
+
+(defun emc--get-categories-with-zeros ()
+  "Return an alist of categories and zeros."
+  (mapcar (lambda (category)
+            (cons (car category) 0))
+          emc-categories))
+
+(defun emc--on-break-p (stretches)
+  "Return non-nil if the last stretch of STRETCHES is an unfinished break."
+  (let ((last-stretch (car (last stretches))))
+    (and last-stretch
+         (eq (emc--stretch-type last-stretch) :break)
+         (null (emc--stretch-end last-stretch)))))
+
+(defun emc--close-stretches (stretches end-time)
+  "Return a copy of STRETCHES with the last unfinished stretch closed at END-TIME.
+The original STRETCHES are not modified."
+  (if (null stretches)
+      stretches
+    (let* ((copy (mapcar #'copy-sequence stretches))
+           (last-stretch (car (last copy))))
+      (when (null (emc--stretch-end last-stretch))
+        (aset last-stretch 3 end-time))
+      copy)))
+
+(defun emc--validate-data (stretches)
+  "Return STRETCHES if they are valid, nil otherwise.
+STRETCHES must be chronological.  Rules: only the last stretch may be
+unfinished; within each stretch START <= END; each stretch starts no
+earlier than the previous one ended; `:clock' categories must be known
+and `:break' categories must be nil."
+  (let ((categories (emc--get-categories))
+        (valid t)
+        (previous-end nil)
+        (rest stretches))
+    (while (and valid rest)
+      (let* ((stretch (car rest))
+             (type (emc--stretch-type stretch))
+             (category (emc--stretch-category stretch))
+             (start (emc--stretch-start stretch))
+             (end (emc--stretch-end stretch))
+             (is-last (null (cdr rest))))
+        (cond
+         ((not (memq type '(:clock :break)))
+          (setq valid nil))
+         ;; an unfinished stretch is only allowed as the last one
+         ((and (null end) (not is-last))
+          (setq valid nil))
+         ;; type and category must agree
+         ((and (eq type :clock) (not (memq category categories)))
+          (setq valid nil))
+         ((and (eq type :break) category)
+          (setq valid nil))
+         ;; this stretch must not start before the previous one ended
+         ((and previous-end (< start previous-end))
+          (setq valid nil))
+         ;; within a finished stretch, the start must not follow the end
+         ((and end (> start end))
+          (setq valid nil)))
+        (setq previous-end (or end start))
+        (setq rest (cdr rest))))
+    (and valid stretches)))
+
+(defun emc--compute-stats (stretches end-time)
+  "Compute stats from STRETCHES up to END-TIME.
+STRETCHES must be chronological and closed (no nil ends).  Durations in
+the result are in seconds.  Return a plist with keys :total-work-time,
+:total-categories-time, :break-count, :total-break-length and
+:unclocked-time."
+  (let ((start-time (emc--stretch-start (car stretches)))
+        (total-break-length 0)
+        (break-count 0)
+        (total-clocked 0)
+        (total-categories-time (emc--get-categories-with-zeros)))
+    (dolist (stretch stretches)
+      (let ((type (emc--stretch-type stretch))
+            (category (emc--stretch-category stretch))
+            (duration (- (emc--stretch-end stretch)
+                         (emc--stretch-start stretch))))
+        (cond ((eq type :break)
+               (cl-incf break-count)
+               (cl-incf total-break-length duration))
+              ((eq type :clock)
+               (cl-incf total-clocked duration)
+               (cl-incf (alist-get category total-categories-time) duration)))))
+    (let* ((total-span (- end-time start-time))
+           (total-work-time (- total-span total-break-length))
+           (unclocked-time (- total-work-time total-clocked)))
+      (list :total-work-time total-work-time
+            :total-categories-time total-categories-time
+            :break-count break-count
+            :total-break-length total-break-length
+            :unclocked-time unclocked-time))))
+
+(defun emc--compute-category-info (category-name stats)
+  "Generate CATEGORY-NAME info (from STATS)."
+  (let* ((total-work-time (plist-get stats :total-work-time))
+         (total-category-time
+          (alist-get category-name
+                     (plist-get stats :total-categories-time)))
+         (goal (plist-get (alist-get category-name emc-categories)
+                          :goal))
+         (efficiency (plist-get (alist-get category-name emc-categories)
+                                :efficiency))
+         (rest-allowed
+          (when efficiency
+            (max 0.0
+                 (/ (- total-category-time
+                       (* efficiency total-work-time))
+                    efficiency))))
+         (work-needed
+          (when efficiency
+            (max 0.0
+                 (/ (- (* efficiency total-work-time)
+                       total-category-time)
+                    (- 1 efficiency))))))
+    (list :category-name category-name
+          :total-work-time total-work-time
+          :total-category-time total-category-time
+          :goal goal
+          :efficiency efficiency
+          :rest-allowed rest-allowed
+          :work-needed work-needed)))
+
+;; This function uses destructuring so that the result of
+;; `emc--compute-category-info' can be used as the sole argument.
+(cl-defun emc--format-category-info
+    ((&key category-name
+           total-work-time total-category-time
+           goal efficiency
+           rest-allowed work-needed))
+  "Format CATEGORY-NAME info for the user."
+  (concat
+   (if goal
+       (format "%s - %s spent (%s of your goal of %s and %s of your work time so far)"
+               category-name
+               (emc-format-seconds total-category-time)
+               (emc-format-percent total-category-time (* 60 goal))
+               (emc-format-seconds (* 60 goal))
+               (emc-format-percent total-category-time total-work-time))
+     (format "%s - %s spent (%s of your work time so far)"
+             category-name
+             (emc-format-seconds total-category-time)
+             (emc-format-percent total-category-time total-work-time)))
+   (when (and rest-allowed (cl-plusp rest-allowed))
+     (format "\n%s   %s"
+             (make-string (length (symbol-name category-name)) ?\s)
+             (format "You can rest for %s and still maintain efficiency of %s."
+                     (emc-format-seconds rest-allowed)
+                     (emc-format-percent efficiency 1))))
+   (when (and work-needed (cl-plusp work-needed))
+     (format "\n%s   %s"
+             (make-string (length (symbol-name category-name)) ?\s)
+             (format "You need %s of uninterrupted %s to get back to %s efficiency."
+                     (emc-format-seconds work-needed)
+                     category-name
+                     (emc-format-percent efficiency 1))))))
 
 (provide 'emc)
 ;;; emc.el ends here
