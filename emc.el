@@ -44,14 +44,16 @@
     (eating :character ?+)
     (bathroom :character ?-)
     (unclassified :character ??)
-    (break :character ?\s)
+    (break :character ?\s :stats-omit t)
     (unclocked :character ?.))
   "A list of categories.
 Each element's car is a category symbol, and cdr is a plist with
 the following keys:
 :goal - daily goal (minutes), optional,
 :efficiency - target daily efficiency (as a fraction), optional,
-:character - character to use in charts.
+:character - character to use in charts,
+:stats-omit - if non-nil, omit this category's row from the stats listing
+  (it is summarized on its own line instead).
 Must contain an `unclassified' entry (for unclassified but clocked time),
 a `break' entry (for breaks) and an `unclocked' entry (for unclocked time)."
   :type 'sexp
@@ -417,6 +419,9 @@ the result are in seconds.  Return a plist with keys :total-work-time,
     (let* ((total-span (- end-time start-time))
            (total-work-time (- total-span total-break-length))
            (unclocked-time (- total-work-time total-clocked)))
+      ;; `unclocked' is a real category row: clocked categories plus unclocked
+      ;; partition the work time exactly.
+      (setf (alist-get 'unclocked total-categories-time) unclocked-time)
       (list :total-work-time total-work-time
             :total-categories-time total-categories-time
             :break-count break-count
@@ -629,19 +634,18 @@ and NOW is the current Unix time."
                  (emc-format-seconds (plist-get stats :total-work-time))
                  (emc-format-seconds (+ (plist-get stats :total-work-time)
                                         (plist-get stats :total-break-length))))
-         ;; categories
+         ;; categories (those flagged `:stats-omit' are summarized separately)
          (mapconcat (lambda (category)
                       (emc--format-category-info
                        (emc--compute-category-info (car category) stats)))
-                    emc-categories
+                    (cl-remove-if (lambda (category)
+                                    (plist-get (cdr category) :stats-omit))
+                                  emc-categories)
                     "\n\n")
          ;; breaks
-         (format "\n\nTime spent on %s breaks: %s.\n\n"
+         (format "\n\nTime spent on %s breaks: %s.\n"
                  (plist-get stats :break-count)
-                 (emc-format-seconds (plist-get stats :total-break-length)))
-         ;; unclocked time
-         (format "Unclocked time so far: %s.\n"
-                 (emc-format-seconds (plist-get stats :unclocked-time)))))))))
+                 (emc-format-seconds (plist-get stats :total-break-length)))))))))
 
 (defun emc--insert-stats ()
   "Compute and reinsert stats in the current buffer."

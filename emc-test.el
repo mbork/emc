@@ -143,24 +143,41 @@
   (let ((stretches (list (emc--make-stretch :clock 'nonexistent 100 200))))
     (should (string-match-p "invalid" (emc--generate-stats t stretches 300)))))
 
+(ert-deftest emc--generate-stats/break-omitted-unclocked-shown ()
+  "`unclocked' is a regular row; `break' is omitted and summarized separately."
+  (let* ((stretches (list (emc--make-stretch :clock 'work
+                                             (iso-to-unix "2025-11-13T08:00")
+                                             (iso-to-unix "2025-11-13T09:00"))
+                          (emc--make-stretch :break nil
+                                             (iso-to-unix "2025-11-13T09:00")
+                                             (iso-to-unix "2025-11-13T09:15"))
+                          (emc--make-stretch :clock 'work
+                                             (iso-to-unix "2025-11-13T09:20")
+                                             (iso-to-unix "2025-11-13T09:45"))))
+         (text (emc--generate-stats nil stretches (iso-to-unix "2025-11-13T09:45"))))
+    (should (string-match-p "^unclocked - " text))
+    (should-not (string-match-p "^break - " text))
+    (should (string-match-p "Time spent on 1 breaks" text))
+    (should-not (string-match-p "Unclocked time so far" text))))
+
 ;;* Statistics
 (ert-deftest emc--compute-stats/during-clocking ()
   "Stats while clocking, mode on."
-  (let* ((emc-categories '((category)))
+  (let* ((emc-categories '((category) (unclocked)))
          (stretches (list (emc--make-stretch
                            :clock 'category (iso-to-unix "2025-11-13T07:00") nil)))
          (end (iso-to-unix "2025-11-13T07:30"))
          (valid (emc--validate-data (emc--close-stretches stretches end))))
     (should (equal (emc--compute-stats valid end)
                    (list :total-work-time 1800
-                         :total-categories-time '((category . 1800))
+                         :total-categories-time '((category . 1800) (unclocked . 0))
                          :break-count 0
                          :total-break-length 0
                          :unclocked-time 0)))))
 
 (ert-deftest emc--compute-stats/during-idle ()
   "Stats while idle (clocked out, mode on)."
-  (let* ((emc-categories '((category)))
+  (let* ((emc-categories '((category) (unclocked)))
          (stretches (list (emc--make-stretch
                            :clock 'category
                            (iso-to-unix "2025-11-13T07:00")
@@ -169,14 +186,14 @@
          (valid (emc--validate-data (emc--close-stretches stretches end))))
     (should (equal (emc--compute-stats valid end)
                    (list :total-work-time 1800
-                         :total-categories-time '((category . 1200))
+                         :total-categories-time '((category . 1200) (unclocked . 600))
                          :break-count 0
                          :total-break-length 0
                          :unclocked-time 600)))))
 
 (ert-deftest emc--compute-stats/with-break ()
   "Stats with a break between two clock stretches, mode off."
-  (let* ((emc-categories '((category)))
+  (let* ((emc-categories '((category) (unclocked)))
          (stretches (list (emc--make-stretch
                            :clock 'category
                            (iso-to-unix "2025-11-13T06:00")
@@ -193,14 +210,14 @@
          (valid (emc--validate-data (emc--close-stretches stretches end))))
     (should (equal (emc--compute-stats valid end)
                    (list :total-work-time 6300
-                         :total-categories-time '((category . 6300))
+                         :total-categories-time '((category . 6300) (unclocked . 0))
                          :break-count 1
                          :total-break-length 900
                          :unclocked-time 0)))))
 
 (ert-deftest emc--compute-stats/multi-category ()
   "Stats across two categories with a trailing idle gap, mode on."
-  (let* ((emc-categories '((work) (eating)))
+  (let* ((emc-categories '((work) (eating) (unclocked)))
          (stretches (list (emc--make-stretch
                            :clock 'work
                            (iso-to-unix "2025-11-13T06:00")
@@ -213,7 +230,7 @@
          (valid (emc--validate-data (emc--close-stretches stretches end))))
     (should (equal (emc--compute-stats valid end)
                    (list :total-work-time 6000
-                         :total-categories-time '((work . 3600) (eating . 1800))
+                         :total-categories-time '((work . 3600) (eating . 1800) (unclocked . 600))
                          :break-count 0
                          :total-break-length 0
                          :unclocked-time 600)))))
