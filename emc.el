@@ -45,7 +45,7 @@
     (bathroom :character ?-)
     (unclassified :character ??)
     (break :character ?\s)
-    (nil :character ?.))
+    (unclocked :character ?.))
   "A list of categories.
 Each element's car is a category symbol, and cdr is a plist with
 the following keys:
@@ -53,7 +53,7 @@ the following keys:
 :efficiency - target daily efficiency (as a fraction), optional,
 :character - character to use in charts.
 Must contain an `unclassified' entry (for unclassified but clocked time),
-a `break' entry (for breaks) and a `nil' entry (for unclocked time)."
+a `break' entry (for breaks) and an `unclocked' entry (for unclocked time)."
   :type 'sexp
   :group 'emc)
 
@@ -239,9 +239,15 @@ the end; finishing one edits the last stretch's END.")
   (remove-hook 'org-clock-out-hook #'emc-stop-clock))
 
 (defun emc--get-category ()
-  "Get the category of the Org element at point."
-  (intern (or (org-entry-get (point) "emc_category" t)
-              "unclassified")))
+  "Get the category of the Org element at point.
+A value that is not a category configured in `emc-categories' (e.g. a
+typo or a never-configured name) falls back to `unclassified', so an
+unknown category can never enter `emc-stretches'."
+  (let ((category (intern (or (org-entry-get (point) "emc_category" t)
+                              "unclassified"))))
+    (if (assq category emc-categories)
+        category
+      'unclassified)))
 
 (defun emc-start-clock ()
   "Start a clock stretch.  Called from `org-clock-in-hook'."
@@ -485,7 +491,7 @@ the result are in seconds.  Return a plist with keys :total-work-time,
 ;; The chart is not displayed yet; the computation is here for the next step
 ;; (an hour-by-hour visualization).  A chart is a flat list mixing integers
 ;; (hour numbers) and conses (CATEGORY . MINUTES), read left to right; `break'
-;; marks breaks and nil marks unclocked time.
+;; marks breaks and `unclocked' marks unclocked (idle) time.
 (defun emc--append-to-chart (chart-so-far
                              category minutes
                              current-hour current-minute)
@@ -516,7 +522,7 @@ CHART-SO-FAR is built in reverse."
   "Compute an hour-by-hour chart from STRETCHES up to END-TIME.
 STRETCHES must be chronological and closed.  Minutes of the first hour
 before the first stretch are shown as `break'; gaps between stretches and
-the time up to END-TIME are shown as nil (unclocked)."
+the time up to END-TIME are shown as `unclocked'."
   (let* ((start-time (emc--stretch-start (car stretches)))
          (start-hm (unix-to-hour-and-minute start-time))
          (hour (car start-hm))
@@ -546,12 +552,12 @@ the time up to END-TIME are shown as nil (unclocked)."
                             'break
                           (emc--stretch-category stretch))))
           (when (> s-start cursor)
-            (emit nil cursor s-start)
+            (emit 'unclocked cursor s-start)
             (setq cursor s-start))
           (emit category cursor s-end)
           (setq cursor s-end)))
       (when (> end-time cursor)
-        (emit nil cursor end-time)))
+        (emit 'unclocked cursor end-time)))
     (reverse chart)))
 
 (defun emc--format-chart (_chart)
@@ -580,11 +586,22 @@ the time up to END-TIME are shown as nil (unclocked)."
 IS-MODE-ON says whether `emc-mode' is on, STRETCHES is the activity list
 and NOW is the current Unix time."
   (let ((now-min (emc--floor-to-minute now)))
-    (if (null stretches)
-        (concat
-         (format-time-string "%F %R\n\n" (unix-to-time now-min))
-         (format "EMC mode is %s.\n\nNo activity recorded yet.\n"
-                 (emc--on-or-off is-mode-on)))
+    (cond
+     ((null stretches)
+      (concat
+       (format-time-string "%F %R\n\n" (unix-to-time now-min))
+       (format "EMC mode is %s.\n\nNo activity recorded yet.\n"
+               (emc--on-or-off is-mode-on))))
+     ((null (emc--validate-data
+             (emc--close-stretches
+              stretches
+              (if is-mode-on now-min
+                (emc--stretch-end (car (last stretches)))))))
+      (concat
+       (format-time-string "%F %R\n\n" (unix-to-time now-min))
+       (format "EMC mode is %s.\n\nRecorded data is invalid; cannot compute statistics.\n"
+               (emc--on-or-off is-mode-on))))
+     (t
       (let* ((end-time (if is-mode-on
                            now-min
                          (emc--stretch-end (car (last stretches)))))
@@ -624,7 +641,7 @@ and NOW is the current Unix time."
                  (emc-format-seconds (plist-get stats :total-break-length)))
          ;; unclocked time
          (format "Unclocked time so far: %s.\n"
-                 (emc-format-seconds (plist-get stats :unclocked-time))))))))
+                 (emc-format-seconds (plist-get stats :unclocked-time)))))))))
 
 (defun emc--insert-stats ()
   "Compute and reinsert stats in the current buffer."

@@ -118,6 +118,31 @@
          (stretches (list (emc--make-stretch :clock 'work 300 200))))
     (should (null (emc--validate-data stretches)))))
 
+;;* Category lookup
+(ert-deftest emc--get-category/known ()
+  "A configured category is returned as-is."
+  (let ((emc-categories '((work) (unclassified))))
+    (cl-letf (((symbol-function 'org-entry-get) (lambda (&rest _) "work")))
+      (should (eq (emc--get-category) 'work)))))
+
+(ert-deftest emc--get-category/absent-property ()
+  "A task without the property is `unclassified'."
+  (let ((emc-categories '((work) (unclassified))))
+    (cl-letf (((symbol-function 'org-entry-get) (lambda (&rest _) nil)))
+      (should (eq (emc--get-category) 'unclassified)))))
+
+(ert-deftest emc--get-category/unknown-falls-back ()
+  "An unconfigured category falls back to `unclassified'."
+  (let ((emc-categories '((work) (unclassified))))
+    (cl-letf (((symbol-function 'org-entry-get) (lambda (&rest _) "meeting")))
+      (should (eq (emc--get-category) 'unclassified)))))
+
+;;* Generating stats
+(ert-deftest emc--generate-stats/invalid-data ()
+  "Invalid data yields a message instead of an error."
+  (let ((stretches (list (emc--make-stretch :clock 'nonexistent 100 200))))
+    (should (string-match-p "invalid" (emc--generate-stats t stretches 300)))))
+
 ;;* Statistics
 (ert-deftest emc--compute-stats/during-clocking ()
   "Stats while clocking, mode on."
@@ -331,10 +356,10 @@
          (end (iso-to-unix "2025-11-13T10:10")))
     (should (equal (emc--compute-chart stretches end)
                    '(6 (break . 35) (work . 25)
-                     7 (work . 10) (nil . 2) (bathroom . 3) (work . 40) (break . 5)
+                     7 (work . 10) (unclocked . 2) (bathroom . 3) (work . 40) (break . 5)
                      8 (break . 5) (work . 55)
                      9 (work . 60)
-                     10 (work . 5) (nil . 5))))))
+                     10 (work . 5) (unclocked . 5))))))
 
 (ert-deftest emc--compute-chart/chart-2 ()
   "A clock stretch ending exactly on the hour, then another, then idle."
@@ -347,7 +372,7 @@
                                         (iso-to-unix "2025-11-13T07:04"))))
          (end (iso-to-unix "2025-11-13T07:10")))
     (should (equal (emc--compute-chart stretches end)
-                   '(6 (work . 60) 7 (bathroom . 4) (nil . 6))))))
+                   '(6 (work . 60) 7 (bathroom . 4) (unclocked . 6))))))
 
 (ert-deftest emc--compute-chart/chart-3 ()
   "A short break between clock stretches."
@@ -363,7 +388,7 @@
                                         (iso-to-unix "2025-11-13T07:04"))))
          (end (iso-to-unix "2025-11-13T07:10")))
     (should (equal (emc--compute-chart stretches end)
-                   '(6 (work . 60) 7 (break . 1) (bathroom . 3) (nil . 6))))))
+                   '(6 (work . 60) 7 (break . 1) (bathroom . 3) (unclocked . 6))))))
 
 (provide 'emc-test)
 ;;; emc-test.el ends here
