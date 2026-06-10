@@ -143,6 +143,14 @@
   (let ((stretches (list (emc--make-stretch :clock 'nonexistent 100 200))))
     (should (string-match-p "invalid" (emc--generate-stats t stretches 300)))))
 
+(ert-deftest emc--generate-stats/off-with-unfinished-stretch ()
+  "Mode off with an unfinished last stretch must not crash.
+END-TIME falls back to now rather than the (nil) stretch end."
+  (let ((stretches (list (emc--make-stretch :clock 'work
+                                            (iso-to-unix "2025-11-13T08:00") nil))))
+    (should (stringp (emc--generate-stats nil stretches
+                                          (iso-to-unix "2025-11-13T09:30"))))))
+
 (ert-deftest emc--generate-stats/break-omitted-unclocked-shown ()
   "`unclocked' is a regular row; `break' is omitted and summarized separately."
   (let* ((stretches (list (emc--make-stretch :clock 'work

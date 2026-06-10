@@ -718,29 +718,30 @@ An unfinished last stretch is shown ending at END-TIME and marked ongoing."
   "Generate clock stats text.
 IS-MODE-ON says whether `emc-mode' is on, STRETCHES is the activity list
 and NOW is the current Unix time."
-  (let ((now-min (emc--floor-to-minute now)))
+  (let* ((now-min (emc--floor-to-minute now))
+         ;; Work stop time: now when the mode is on, else the last stretch's
+         ;; end.  Fall back to now if that end is missing (an unfinished
+         ;; stretch while the mode is off), so END-TIME is never nil.
+         (end-time (when stretches
+                     (if is-mode-on
+                         now-min
+                       (or (emc--stretch-end (car (last stretches))) now-min))))
+         (validated (when stretches
+                      (emc--validate-data
+                       (emc--close-stretches stretches end-time)))))
     (cond
      ((null stretches)
       (concat
        (format-time-string "%F %R\n\n" (unix-to-time now-min))
        (format "EMC mode is %s.\n\nNo activity recorded yet.\n"
                (emc--on-or-off is-mode-on))))
-     ((null (emc--validate-data
-             (emc--close-stretches
-              stretches
-              (if is-mode-on now-min
-                (emc--stretch-end (car (last stretches)))))))
+     ((null validated)
       (concat
        (format-time-string "%F %R\n\n" (unix-to-time now-min))
        (format "EMC mode is %s.\n\nRecorded data is invalid; cannot compute statistics.\n"
                (emc--on-or-off is-mode-on))))
      (t
-      (let* ((end-time (if is-mode-on
-                           now-min
-                         (emc--stretch-end (car (last stretches)))))
-             (closed (emc--close-stretches stretches end-time))
-             (validated (emc--validate-data closed))
-             (stats (emc--compute-stats validated end-time))
+      (let* ((stats (emc--compute-stats validated end-time))
              (start-time (emc--stretch-start (car validated))))
         (concat
          ;; current time
