@@ -366,6 +366,52 @@
   (should (equal (emc--append-to-chart '((work . 60) 8) 'work 180 8 60)
                  '((work . 60) 11 (work . 60) 10 (work . 60) 9 (work . 60) 8))))
 
+;;* Chart and table rendering
+(ert-deftest emc--category-character ()
+  "Category characters come from `emc-categories'."
+  (should (= (emc--category-character 'work) ?#))
+  (should (= (emc--category-character 'break) ?_))
+  (should (= (emc--category-character 'unclocked) ?.))
+  (should (= (emc--category-character 'no-such-category) ??)))
+
+(ert-deftest emc--format-chart/full-hour ()
+  "A full hour renders a 60-wide bar of the category character (no pipes)."
+  (let ((text (emc--format-chart '(6 (work . 60)))))
+    (should (string-match-p (concat "6 " (make-string 60 ?#)) text))
+    (should-not (string-match-p "|" text))))
+
+(ert-deftest emc--format-chart/partial-hour-padded ()
+  "A partial hour is padded to 60 columns with spaces."
+  (let* ((text (emc--format-chart '(10 (work . 5) (unclocked . 5))))
+         (bar (concat (make-string 5 ?#) (make-string 5 ?.) (make-string 50 ?\s))))
+    (should (string-match-p (concat "10 " bar) text))))
+
+(ert-deftest emc--format-chart/minute-cells ()
+  "Each hour row shows per-category minutes as glyph+number, zeros omitted."
+  (let ((text (emc--format-chart '(6 (work . 40) (bathroom . 20)))))
+    (should (string-match-p "#40" text))   ; work
+    (should (string-match-p "-20" text))   ; bathroom (no :goal, still shown)
+    ;; exercise is zero this hour, so there is no `x<number>' token
+    (should-not (string-match-p "x[0-9]" text))))
+
+(ert-deftest emc--format-stretch-table/contents ()
+  "The table lists every stretch and marks the ongoing one."
+  (let* ((stretches (list
+                     (emc--make-stretch :clock 'work
+                                        (iso-to-unix "2025-11-13T08:00")
+                                        (iso-to-unix "2025-11-13T10:00"))
+                     (emc--make-stretch :break nil
+                                        (iso-to-unix "2025-11-13T10:00")
+                                        (iso-to-unix "2025-11-13T10:15"))
+                     (emc--make-stretch :clock 'eating
+                                        (iso-to-unix "2025-11-13T10:20") nil)))
+         (text (emc--format-stretch-table stretches (iso-to-unix "2025-11-13T10:45"))))
+    (should (string-match-p "08:00-10:00" text))
+    (should (string-match-p "2h " text))
+    (should (string-match-p "break" text))
+    (should (string-match-p "10:20-10:45" text))
+    (should (string-match-p "eating (ongoing)" text))))
+
 ;;* Chart: compute-chart
 (ert-deftest emc--compute-chart/chart-1 ()
   "A full day with idle gaps and a break (mode on)."

@@ -44,7 +44,7 @@
     (eating :character ?+)
     (bathroom :character ?-)
     (unclassified :character ??)
-    (break :character ?\s :stats-omit t)
+    (break :character ?_ :stats-omit t)
     (unclocked :character ?.))
   "A list of categories.
 Each element's car is a category symbol, and cdr is a plist with
@@ -579,9 +579,109 @@ the time up to END-TIME are shown as `unclocked'."
         (emit 'unclocked cursor end-time)))
     (reverse chart)))
 
-(defun emc--format-chart (_chart)
-  "Format _CHART to a string.  TODO: render the hourly chart for display."
-  "")
+(defun emc--category-character (category)
+  "Return the display character for CATEGORY (`?\\?' if unknown)."
+  (or (plist-get (alist-get category emc-categories) :character) ??))
+
+(defun emc--chart-legend ()
+  "Return a legend line mapping chart characters to category names."
+  (concat "  "
+          (mapconcat (lambda (category)
+                       (format "[%c] %s"
+                               (emc--category-character (car category))
+                               (car category)))
+                     emc-categories
+                     "  ")))
+
+(defun emc--chart-hours (chart)
+  "Parse CHART into a list of (HOUR BAR MINUTES-ALIST) entries.
+BAR is the 60-character (or shorter, for a partial hour) string of category
+characters; MINUTES-ALIST maps category to minutes spent that hour."
+  (let ((hours nil) (hour nil) (bar "") (minutes nil))
+    (dolist (item chart)
+      (cond ((integerp item)
+             (when hour
+               (push (list hour bar minutes) hours))
+             (setq hour item bar "" minutes nil))
+            ((consp item)
+             (let ((category (car item))
+                   (count (cdr item)))
+               (setq bar (concat bar (make-string count
+                                                  (emc--category-character category))))
+               (cl-incf (alist-get category minutes 0) count)))))
+    (when hour
+      (push (list hour bar minutes) hours))
+    (nreverse hours)))
+
+(defun emc--chart-number-width (minutes-alists)
+  "Digits needed for the largest minute value across MINUTES-ALISTS."
+  (let ((largest 1))
+    (dolist (alist minutes-alists)
+      (dolist (cell alist)
+        (setq largest (max largest (cdr cell)))))
+    (length (number-to-string largest))))
+
+(defun emc--format-minute-cells (minutes-alist width)
+  "Format MINUTES-ALIST as one fixed-width cell per category (zeros blank).
+Each non-zero cell is the category's character immediately followed by the
+count, right-padded in a WIDTH-digit field.  Trailing blanks are trimmed."
+  (let ((cell-format (format "%%c%%-%dd " width))
+        (blank (make-string (+ width 2) ?\s)))
+    (string-trim-right
+     (mapconcat
+      (lambda (category)
+        (let ((minutes (or (alist-get (car category) minutes-alist) 0)))
+          (if (zerop minutes)
+              blank
+            (format cell-format (emc--category-character (car category)) minutes))))
+      emc-categories
+      ""))))
+
+(defun emc--format-chart (chart)
+  "Format CHART (from `emc--compute-chart') as one bar per hour, with a legend.
+Each minute is drawn with its category's character; a partial hour is padded
+to 60 columns.  To the right of each bar are the minutes spent that hour on
+each category (zeros omitted, the rest kept in aligned columns)."
+  (let* ((hours (emc--chart-hours chart))
+         (width (emc--chart-number-width (mapcar (lambda (h) (nth 2 h)) hours)))
+         (rows (mapcar (lambda (h)
+                         (format "  %2d %-60s  %s"
+                                 (nth 0 h) (nth 1 h)
+                                 (emc--format-minute-cells (nth 2 h) width)))
+                       hours)))
+    (concat "Hourly chart\n\n"
+            (emc--chart-legend) "\n\n"
+            (mapconcat #'identity rows "\n")
+            "\n")))
+
+(defun emc--format-stretch-table (stretches end-time)
+  "Format STRETCHES as an aligned table.
+An unfinished last stretch is shown ending at END-TIME and marked ongoing."
+  (let ((index 0))
+    (concat
+     "Stretches\n\n"
+     (format "  %2s  %-11s  %-9s  %s\n" "#" "span" "length" "what")
+     (format "  %2s  %-11s  %-9s  %s\n"
+             "--" "-----------" "---------" "------------")
+     (mapconcat
+      (lambda (stretch)
+        (cl-incf index)
+        (let* ((start (emc--stretch-start stretch))
+               (raw-end (emc--stretch-end stretch))
+               (end (or raw-end end-time))
+               (what (if (eq (emc--stretch-type stretch) :break)
+                         "break"
+                       (symbol-name (emc--stretch-category stretch)))))
+          (format "  %2d  %s-%s  %-9s  %s%s"
+                  index
+                  (format-time-string "%R" (unix-to-time start))
+                  (format-time-string "%R" (unix-to-time end))
+                  (emc-format-seconds (- end start))
+                  what
+                  (if raw-end "" " (ongoing)"))))
+      stretches
+      "\n")
+     "\n")))
 
 ;;* Display
 (define-derived-mode emc--show-stats-mode special-mode "EMC Show Stats"
@@ -659,7 +759,13 @@ and NOW is the current Unix time."
          ;; breaks
          (format "\n\nTime spent on %s breaks: %s.\n"
                  (plist-get stats :break-count)
-                 (emc-format-seconds (plist-get stats :total-break-length)))))))))
+                 (emc-format-seconds (plist-get stats :total-break-length)))
+         ;; hour-by-hour chart
+         "\n"
+         (emc--format-chart (emc--compute-chart validated end-time))
+         ;; table of all stretches
+         "\n"
+         (emc--format-stretch-table stretches end-time)))))))
 
 (defun emc--insert-stats ()
   "Compute and reinsert stats in the current buffer."
