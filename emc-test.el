@@ -160,6 +160,21 @@
     (should (string-match-p "Time spent on 1 breaks" text))
     (should-not (string-match-p "Unclocked time so far" text))))
 
+;;* Required categories
+(ert-deftest emc--missing-categories/default-config-valid ()
+  "The default `emc-categories' satisfies the requirement."
+  (should (null (emc--missing-categories))))
+
+(ert-deftest emc--missing-categories/none-missing ()
+  "When all required categories are present, nothing is missing."
+  (let ((emc-categories '((work) (unclassified) (break) (unclocked))))
+    (should (null (emc--missing-categories)))))
+
+(ert-deftest emc--missing-categories/some-missing ()
+  "Absent required categories are reported in order."
+  (let ((emc-categories '((work) (unclassified))))
+    (should (equal (emc--missing-categories) '(break unclocked)))))
+
 ;;* Statistics
 (ert-deftest emc--compute-stats/during-clocking ()
   "Stats while clocking, mode on."

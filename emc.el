@@ -59,6 +59,14 @@ a `break' entry (for breaks) and an `unclocked' entry (for unclocked time)."
   :type 'sexp
   :group 'emc)
 
+(defconst emc--required-categories '(unclassified break unclocked)
+  "Categories `emc-categories' must contain for EMC to report correctly.")
+
+(defun emc--missing-categories ()
+  "Return the `emc--required-categories' that are absent from `emc-categories'."
+  (cl-remove-if (lambda (category) (assq category emc-categories))
+                emc--required-categories))
+
 (defcustom emc-usual-work-end-time (* 60 16)
   "Time you usually finish work, in minutes after midnight."
   :type 'integer
@@ -212,6 +220,12 @@ the end; finishing one edits the last stretch's END.")
   :lighter " ⏲"
   (if emc-mode
       (progn
+        (let ((missing (emc--missing-categories)))
+          (when missing
+            (display-warning
+             'emc
+             (format "`emc-categories' lacks required entries: %s.  EMC may misreport."
+                     (mapconcat #'symbol-name missing ", ")))))
         (setq emc-stretches ())
         (emc--add-hooks))
     (when (org-clocking-p)
