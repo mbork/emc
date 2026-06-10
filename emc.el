@@ -1,4 +1,4 @@
-;;; emc.el --- Tools to help focus on tasks and measure distraction time  -*- lexical-binding: t; -*-
+;;; emc.el --- Focus on tasks and measure distraction time  -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 2018-2026  Marcin Borkowski
 
