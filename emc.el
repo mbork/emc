@@ -461,6 +461,83 @@ the result are in seconds.  Return a plist with keys :total-work-time,
                      category-name
                      (emc-format-percent efficiency 1))))))
 
+;;* Chart
+;; The chart is not displayed yet; the computation is here for the next step
+;; (an hour-by-hour visualization).  A chart is a flat list mixing integers
+;; (hour numbers) and conses (CATEGORY . MINUTES), read left to right; `break'
+;; marks breaks and nil marks unclocked time.
+(defun emc--append-to-chart (chart-so-far
+                             category minutes
+                             current-hour current-minute)
+  "Append MINUTES of CATEGORY to CHART-SO-FAR.
+Assume the last entry ended at CURRENT-HOUR:CURRENT-MINUTE.
+CHART-SO-FAR is built in reverse."
+  (if (zerop minutes)
+      chart-so-far
+    (let ((minutes-till-hour-end (- 60 current-minute)))
+      (cond ((zerop minutes-till-hour-end)
+             (emc--append-to-chart
+              (cons (1+ current-hour) chart-so-far)
+              category minutes
+              (1+ current-hour) 0))
+            ((<= minutes minutes-till-hour-end)
+             (cons (cons category minutes) chart-so-far))
+            (t
+             (emc--append-to-chart
+              (cons (1+ current-hour)
+                    (emc--append-to-chart
+                     chart-so-far
+                     category minutes-till-hour-end
+                     (1+ current-hour) 0))
+              category (- minutes minutes-till-hour-end)
+              (1+ current-hour) 0))))))
+
+(defun emc--compute-chart (stretches end-time)
+  "Compute an hour-by-hour chart from STRETCHES up to END-TIME.
+STRETCHES must be chronological and closed.  Minutes of the first hour
+before the first stretch are shown as `break'; gaps between stretches and
+the time up to END-TIME are shown as nil (unclocked)."
+  (let* ((start-time (emc--stretch-start (car stretches)))
+         (start-hm (unix-to-hour-and-minute start-time))
+         (hour (car start-hm))
+         (minute (cdr start-hm))
+         (chart (if (zerop minute)
+                    (list hour)
+                  (list (cons 'break minute) hour)))
+         (cursor start-time))
+    ;; Append MINUTES of CATEGORY at the current (hour . minute) position,
+    ;; advancing it.  A position landing exactly on an hour boundary is kept
+    ;; as minute 60 so the next append emits the hour marker.
+    (cl-flet ((emit (category from-time to-time)
+                (let ((minutes (/ (- to-time from-time) 60)))
+                  (when (> minutes 0)
+                    (setq chart (emc--append-to-chart
+                                 chart category minutes hour minute))
+                    (let ((total (+ (* 60 hour) minute minutes)))
+                      (setq hour (/ total 60)
+                            minute (% total 60))
+                      (when (zerop minute)
+                        (setq hour (1- hour)
+                              minute 60)))))))
+      (dolist (stretch stretches)
+        (let ((s-start (emc--stretch-start stretch))
+              (s-end (emc--stretch-end stretch))
+              (category (if (eq (emc--stretch-type stretch) :break)
+                            'break
+                          (emc--stretch-category stretch))))
+          (when (> s-start cursor)
+            (emit nil cursor s-start)
+            (setq cursor s-start))
+          (emit category cursor s-end)
+          (setq cursor s-end)))
+      (when (> end-time cursor)
+        (emit nil cursor end-time)))
+    (reverse chart)))
+
+(defun emc--format-chart (_chart)
+  "Format _CHART to a string.  TODO: render the hourly chart for display."
+  "")
+
 ;;* Display
 (define-derived-mode emc--show-stats-mode special-mode "EMC Show Stats"
   "A simple major mode to show EMC stats."
