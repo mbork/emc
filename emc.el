@@ -461,5 +461,87 @@ the result are in seconds.  Return a plist with keys :total-work-time,
                      category-name
                      (emc-format-percent efficiency 1))))))
 
+;;* Display
+(define-derived-mode emc--show-stats-mode special-mode "EMC Show Stats"
+  "A simple major mode to show EMC stats."
+  :interactive nil
+  (setq-local buffer-stale-function
+              (lambda (&optional _noconfirm)
+                (unless revert-buffer-in-progress-p 'fast)))
+  (setq-local revert-buffer-function
+              (lambda (_ignore-auto _noconfirm)
+                (emc--insert-stats)))
+  (setq-local auto-revert-interval 20)
+  (auto-revert-mode 1))
+
+(defun emc--on-or-off (state)
+  "Convert STATE (a Boolean) to a string \"on\" or \"off\"."
+  (if state "on" "off"))
+
+(defun emc--generate-stats (is-mode-on stretches now)
+  "Generate clock stats text.
+IS-MODE-ON says whether `emc-mode' is on, STRETCHES is the activity list
+and NOW is the current Unix time."
+  (let ((now-min (emc--floor-to-minute now)))
+    (if (null stretches)
+        (concat
+         (format-time-string "%F %R\n\n" (unix-to-time now-min))
+         (format "EMC mode is %s.\n\nNo activity recorded yet.\n"
+                 (emc--on-or-off is-mode-on)))
+      (let* ((end-time (if is-mode-on
+                           now-min
+                         (emc--stretch-end (car (last stretches)))))
+             (closed (emc--close-stretches stretches end-time))
+             (validated (emc--validate-data closed))
+             (stats (emc--compute-stats validated end-time))
+             (start-time (emc--stretch-start (car validated))))
+        (concat
+         ;; current time
+         (format-time-string "%F %R\n\n" (unix-to-time now-min))
+         ;; EMC mode status
+         (format "EMC mode is %s%s.\n\n"
+                 (emc--on-or-off is-mode-on)
+                 (if (and is-mode-on (emc--on-break-p stretches))
+                     ", and you are having a break"
+                   ""))
+         ;; general info
+         (format "Work started at %s"
+                 (format-time-string "%R" (unix-to-time start-time)))
+         (if is-mode-on
+             "."
+           (format " and stopped at %s."
+                   (format-time-string "%R" (unix-to-time end-time))))
+         (format "  Total work time: %s (%s with breaks).\n\n"
+                 (emc-format-seconds (plist-get stats :total-work-time))
+                 (emc-format-seconds (+ (plist-get stats :total-work-time)
+                                        (plist-get stats :total-break-length))))
+         ;; categories
+         (mapconcat (lambda (category)
+                      (emc--format-category-info
+                       (emc--compute-category-info (car category) stats)))
+                    emc-categories
+                    "\n\n")
+         ;; breaks
+         (format "\n\nTime spent on %s breaks: %s.\n\n"
+                 (plist-get stats :break-count)
+                 (emc-format-seconds (plist-get stats :total-break-length)))
+         ;; unclocked time
+         (format "Unclocked time so far: %s.\n"
+                 (emc-format-seconds (plist-get stats :unclocked-time))))))))
+
+(defun emc--insert-stats ()
+  "Compute and reinsert stats in the current buffer."
+  (let ((inhibit-read-only t))
+    (erase-buffer)
+    (insert (emc--generate-stats emc-mode emc-stretches (emc--now)))
+    (goto-char (point-min))))
+
+(defun emc-show-stats ()
+  "Show current stats."
+  (interactive)
+  (switch-to-buffer " *Every Minute Counts stats*" t)
+  (emc--insert-stats)
+  (emc--show-stats-mode))
+
 (provide 'emc)
 ;;; emc.el ends here
