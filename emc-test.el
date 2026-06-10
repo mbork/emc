@@ -394,6 +394,13 @@
     ;; exercise is zero this hour, so there is no `x<number>' token
     (should-not (string-match-p "x[0-9]" text))))
 
+(ert-deftest emc--format-chart/total-row ()
+  "The chart ends with a total row summing each category over the day."
+  (let ((text (emc--format-chart '(8 (work . 60) 9 (work . 30) (bathroom . 30)))))
+    (should (string-match-p "total:" text))
+    (should (string-match-p "#90" text))    ; work total
+    (should (string-match-p "-30" text))))  ; bathroom total
+
 (ert-deftest emc--format-stretch-table/contents ()
   "The table lists every stretch and marks the ongoing one."
   (let* ((stretches (list

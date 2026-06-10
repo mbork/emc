@@ -637,13 +637,24 @@ count, right-padded in a WIDTH-digit field.  Trailing blanks are trimmed."
       emc-categories
       ""))))
 
+(defun emc--chart-totals (hours)
+  "Sum minutes per category across all HOURS, returning an alist."
+  (let ((totals nil))
+    (dolist (h hours)
+      (dolist (cell (nth 2 h))
+        (cl-incf (alist-get (car cell) totals 0) (cdr cell))))
+    totals))
+
 (defun emc--format-chart (chart)
   "Format CHART (from `emc--compute-chart') as one bar per hour, with a legend.
 Each minute is drawn with its category's character; a partial hour is padded
 to 60 columns.  To the right of each bar are the minutes spent that hour on
-each category (zeros omitted, the rest kept in aligned columns)."
+each category (zeros omitted, the rest kept in aligned columns).  A final
+row totals each category over the day."
   (let* ((hours (emc--chart-hours chart))
-         (width (emc--chart-number-width (mapcar (lambda (h) (nth 2 h)) hours)))
+         (totals (emc--chart-totals hours))
+         (width (emc--chart-number-width
+                 (cons totals (mapcar (lambda (h) (nth 2 h)) hours))))
          (rows (mapcar (lambda (h)
                          (format "  %2d %-60s  %s"
                                  (nth 0 h) (nth 1 h)
@@ -652,6 +663,9 @@ each category (zeros omitted, the rest kept in aligned columns)."
     (concat "Hourly chart\n\n"
             (emc--chart-legend) "\n\n"
             (mapconcat #'identity rows "\n")
+            "\n"
+            (format "  %2s %60s  %s" "" "total:"
+                    (emc--format-minute-cells totals width))
             "\n")))
 
 (defun emc--format-stretch-table (stretches end-time)
