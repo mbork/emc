@@ -62,6 +62,24 @@ a `break' entry (for breaks) and a `nil' entry (for unclocked time)."
   :type 'integer
   :group 'emc)
 
+(defcustom emc-directory
+  (locate-user-emacs-file "emc/")
+  "The directory to save EMC data to."
+  :type 'directory
+  :group 'emc)
+
+(defcustom emc-current-data-file "emc-current.el"
+  "The name of the file with the current data.
+This is useful for debugging and recovering from Emacs crashes."
+  :type 'string
+  :group 'emc)
+
+(defcustom emc-historical-data-file "emc-history-%s.el"
+  "The template of the name of the file with historical data.
+This is useful for statistics."
+  :type 'string
+  :group 'emc)
+
 ;;* Utilities
 (defun time-to-unix (&optional time)
   "Return a proper (integer) time since the epoch."
@@ -253,22 +271,24 @@ If the clock-out is in the same minute as the clock-in, drop the stretch."
 (defun emc-break-start ()
   "Start a break."
   (interactive)
-  (when (org-clocking-p)
-    (org-clock-out))
-  (emc--nappend-stretch (emc--make-stretch :break nil (emc--now) nil))
-  (emc-stop-idle-timer)
-  (emc--remove-hooks)
-  (message "Break started."))
+  (if (emc--on-break-p emc-stretches)
+      (message "Already on a break.")
+    (when (org-clocking-p)
+      (org-clock-out))
+    (emc--nappend-stretch (emc--make-stretch :break nil (emc--now) nil))
+    (emc-stop-idle-timer)
+    (emc--remove-hooks)
+    (message "Break started.")))
 
 (defun emc-break-stop ()
   "Stop a break."
   (interactive)
-  (when (org-clocking-p)
-    (org-clock-out))
-  (emc--nfinish-last-stretch (emc--now))
-  (emc-start-idle-timer)
-  (emc--add-hooks)
-  (message "Break stopped."))
+  (if (not (emc--on-break-p emc-stretches))
+      (message "Not on a break.")
+    (emc--nfinish-last-stretch (emc--now))
+    (emc-start-idle-timer)
+    (emc--add-hooks)
+    (message "Break stopped.")))
 
 ;;* Idle timer
 (defcustom emc-allowed-idle-time (* 60 2)
@@ -621,24 +641,6 @@ and NOW is the current Unix time."
   (emc--show-stats-mode))
 
 ;;* Persistence
-(defcustom emc-directory
-  (locate-user-emacs-file "emc/")
-  "The directory to save EMC data to."
-  :type 'directory
-  :group 'emc)
-
-(defcustom emc-current-data-file "emc-current.el"
-  "The name of the file with the current data.
-This is useful for debugging and recovering from Emacs crashes."
-  :type 'string
-  :group 'emc)
-
-(defcustom emc-historical-data-file "emc-history-%s.el"
-  "The template of the name of the file with historical data.
-This is useful for statistics."
-  :type 'string
-  :group 'emc)
-
 (defun emc--serialize-stretch (stretch)
   "Serialize STRETCH to a string the loader can read back."
   (format "[%s %s %s %s]"
