@@ -1,0 +1,6 @@
+# Byte-compiled files
+*.elc
+
+# Saved EMC data
+emc-current.el
+emc-history-*.el
