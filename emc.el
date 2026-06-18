@@ -540,15 +540,15 @@ CHART-SO-FAR is built in reverse."
 (defun emc--compute-chart (stretches end-time)
   "Compute an hour-by-hour chart from STRETCHES up to END-TIME.
 STRETCHES must be chronological and closed.  Minutes of the first hour
-before the first stretch are shown as `break'; gaps between stretches and
-the time up to END-TIME are shown as `unclocked'."
+before the first stretch are marked `:pad' (blank, not counted); gaps
+between stretches and the time up to END-TIME are shown as `unclocked'."
   (let* ((start-time (emc--stretch-start (car stretches)))
          (start-hm (unix-to-hour-and-minute start-time))
          (hour (car start-hm))
          (minute (cdr start-hm))
          (chart (if (zerop minute)
                     (list hour)
-                  (list (cons 'break minute) hour)))
+                  (list (cons :pad minute) hour)))
          (cursor start-time))
     ;; Append MINUTES of CATEGORY at the current (hour . minute) position,
     ;; advancing it.  A position landing exactly on an hour boundary is kept
@@ -580,8 +580,10 @@ the time up to END-TIME are shown as `unclocked'."
     (reverse chart)))
 
 (defun emc--category-character (category)
-  "Return the display character for CATEGORY (`?\\?' if unknown)."
-  (or (plist-get (alist-get category emc-categories) :character) ??))
+  "Return the display character for CATEGORY (`?\\?' if unknown).
+The internal marker `:pad' (time before the workday begins) is blank."
+  (cond ((eq category :pad) ?\s)
+        (t (or (plist-get (alist-get category emc-categories) :character) ??))))
 
 (defun emc--chart-legend ()
   "Return a legend line mapping chart characters to category names."

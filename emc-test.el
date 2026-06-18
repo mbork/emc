@@ -380,6 +380,7 @@ END-TIME falls back to now rather than the (nil) stretch end."
   (should (= (emc--category-character 'work) ?#))
   (should (= (emc--category-character 'break) ?_))
   (should (= (emc--category-character 'unclocked) ?.))
+  (should (= (emc--category-character :pad) ?\s))
   (should (= (emc--category-character 'no-such-category) ??)))
 
 (ert-deftest emc--format-chart/full-hour ()
@@ -401,6 +402,13 @@ END-TIME falls back to now rather than the (nil) stretch end."
     (should (string-match-p "-20" text))   ; bathroom (no :goal, still shown)
     ;; exercise is zero this hour, so there is no `x<number>' token
     (should-not (string-match-p "x[0-9]" text))))
+
+(ert-deftest emc--format-chart/pre-start-blank ()
+  "Pre-start padding renders as spaces (not `_') and is not counted as break."
+  (let ((text (emc--format-chart '(6 (:pad . 20) (work . 40)))))
+    (should (string-match-p (concat "6 " (make-string 20 ?\s) (make-string 40 ?#)) text))
+    ;; no break token (`_' followed by a count) anywhere
+    (should-not (string-match-p "_[0-9]" text))))
 
 (ert-deftest emc--format-chart/total-row ()
   "The chart ends with a total row summing each category over the day."
@@ -448,7 +456,7 @@ END-TIME falls back to now rather than the (nil) stretch end."
                                         (iso-to-unix "2025-11-13T10:05"))))
          (end (iso-to-unix "2025-11-13T10:10")))
     (should (equal (emc--compute-chart stretches end)
-                   '(6 (break . 35) (work . 25)
+                   '(6 (:pad . 35) (work . 25)
                      7 (work . 10) (unclocked . 2) (bathroom . 3) (work . 40) (break . 5)
                      8 (break . 5) (work . 55)
                      9 (work . 60)
